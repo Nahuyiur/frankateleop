@@ -1,5 +1,6 @@
 #pragma once
 #include "mozi_fault_window.hpp"
+#include <cstdio>
 
 namespace mozi {
 struct PolicyEvent {
@@ -16,7 +17,7 @@ class PolicyTrace {
 public:
   explicit PolicyTrace(std::string directory){
     thread_=std::thread([this,directory]{
-      if(!background_thread()){dropped_.fetch_add(1);return;}
+      if(!background_thread()){dropped_.fetch_add(1);std::fprintf(stderr,"Policy diagnostics disabled: background scheduling failed\n");return;}
       const char* tag=std::getenv("MOZI_FAULT_TRIGGER_NAME");
       std::string trigger=tag?tag:"mozi_fault_native";
       int trigger_socket=-1;
@@ -63,7 +64,7 @@ public:
            <<",\"locked_ns\":"<<e.locked_ns<<",\"forwarded_ns\":"<<e.forwarded_ns
            <<",\"completed_ns\":"<<e.completed_ns<<",\"dropped\":"<<dropped_.load()<<"}\n";
         }
-      }catch(...){dropped_.fetch_add(1);}
+      }catch(const std::exception& error){dropped_.fetch_add(1);std::fprintf(stderr,"Policy diagnostics write failed (%s): %s\n",directory.c_str(),error.what());}
       if(trigger_socket>=0)::close(trigger_socket);
     });
   }

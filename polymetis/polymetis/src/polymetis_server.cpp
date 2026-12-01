@@ -30,9 +30,21 @@ PolymetisControllerServerImpl::PolymetisControllerServerImpl() {
   if(!enabled || std::string(enabled)!="0") {
     try {
       const char* directory=std::getenv("MOZI_FAULT_WINDOW_DIR");
-      mozi_policy_trace_=std::make_unique<mozi::PolicyTrace>(
-          std::string(directory?directory:"/home/pnp/frankateleop/logs/fault_windows/policy")+"/"+std::to_string(getpid()));
-    } catch(...) {} // Diagnostics cannot make the control server unavailable.
+      std::string base;
+      if(directory && *directory) {
+        base=directory;
+      } else {
+        const char* state=std::getenv("XDG_STATE_HOME");
+        const char* home=std::getenv("HOME");
+        if(state && *state && state[0]=='/') base=state;
+        else if(home && *home && home[0]=='/') base=std::string(home)+"/.local/state";
+        else throw std::runtime_error("No absolute user state directory for policy diagnostics");
+        base+="/frankateleop/fault_windows/policy";
+      }
+      mozi_policy_trace_=std::make_unique<mozi::PolicyTrace>(base+"/"+std::to_string(getpid()));
+    } catch(const std::exception& error) {
+      spdlog::error("Policy diagnostics unavailable: {}",error.what());
+    } // Diagnostics cannot make the control server unavailable.
   }
 }
 

@@ -85,3 +85,7 @@ Policy trace kind 20 now records monotonic entry/state-ready/locked/forwarded/co
 The warmup-only hardware check still hit a 2.211068 ms native RPC and 0.98 rate. Bulk live log export subsequently coincided with a 23-packet, 0.77-rate communication reflex. Do not export logs on an unpatched live controller.
 
 Left now reuses right slow-handler phase tracing and RAII low-priority log export. The same scope covers state streams and Set/UpdateController, including error returns and service-lock waits. Native guards remain unchanged. An isolated loopback synthetic server passed 12 parameter updates, 6299-row export, cancellation and follow-up reads with zero hardware commands. Synthetic SCHED_OTHER latency is not real-time acceptance. Left fixtures explicitly read metadata on 50052; synthetic commands use 50151.
+
+## User-owned diagnostics path
+
+The managed service runs as pnp. The legacy repository logs/fault_windows directories are root-owned 0755 and the old writer silently swallowed permission errors. Policy diagnostics now use XDG_STATE_HOME or HOME/.local/state, preserving an explicit MOZI_FAULT_WINDOW_DIR override. Startup and writer failures emit stderr diagnostics. offline_user_state.py verifies all12 updates persisted with nonzero thread IDs and zero drops in the per-user path. Deployed live startup also created policy.jsonl with zero drops; this is logging acceptance, not motion acceptance.
