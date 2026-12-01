@@ -79,3 +79,9 @@ Policy trace kind 20 now records monotonic entry/state-ready/locked/forwarded/co
 `trace_fields.cpp` accepts an output directory, emits a phase and a synthetic timing record, and verifies queue acceptance; inspect the flushed JSON for the supplied timestamps, nonzero thread identity and zero dropped records. Build with C++17, pthread and the include directory. This check passed, and isolated synthetic log export/cancel/followup passed (6299 rows, no errors, no hardware commands). Twelve fresh-thread inference entries were below 154 us; this offline test did not reproduce the live delay. Hardware acceptance remains pending.
 
 2026-12-01 left host: baseline second update 2195.71–2299.68 us; patched maximum update in three cold processes 13.985–14.202 us. State restoration regression passed. Right-arm prewarm source reused; left fixture explicitly selects port 50052. No motion in these tests. Physical acceptance is separate.
+
+## 2026-12-01 left follow-up
+
+The warmup-only hardware check still hit a 2.211068 ms native RPC and 0.98 rate. Bulk live log export subsequently coincided with a 23-packet, 0.77-rate communication reflex. Do not export logs on an unpatched live controller.
+
+Left now reuses right slow-handler phase tracing and RAII low-priority log export. The same scope covers state streams and Set/UpdateController, including error returns and service-lock waits. Native guards remain unchanged. An isolated loopback synthetic server passed 12 parameter updates, 6299-row export, cancellation and follow-up reads with zero hardware commands. Synthetic SCHED_OTHER latency is not real-time acceptance. Left fixtures explicitly read metadata on 50052; synthetic commands use 50151.

@@ -6,6 +6,23 @@
 
 #include "polymetis/polymetis_server.hpp"
 
+namespace {
+// gRPC workers inherit the control server's FIFO priority. Bulk log export must
+// yield to the 1 kHz ControlUpdate handler, including during stream writes.
+class ScopedServerPriority {
+public:
+  explicit ScopedServerPriority(PolymetisControllerServerImpl &server)
+      : server_(server), previous_(server.setThreadPriority(RT_LOW_PRIO)) {}
+  ~ScopedServerPriority() { server_.setThreadPriority(previous_); }
+  ScopedServerPriority(const ScopedServerPriority &) = delete;
+  ScopedServerPriority &operator=(const ScopedServerPriority &) = delete;
+
+private:
+  PolymetisControllerServerImpl &server_;
+  int previous_;
+};
+} // namespace
+
 PolymetisControllerServerImpl::PolymetisControllerServerImpl() {
   controller_model_buffer_.reserve(MAX_MODEL_BYTES);
   updates_model_buffer_.reserve(MAX_MODEL_BYTES);
@@ -43,6 +60,7 @@ Status PolymetisControllerServerImpl::GetRobotClientMetadata(
 
 Status PolymetisControllerServerImpl::GetRobotStateStream(
     ServerContext *context, const Empty *, ServerWriter<RobotState> *writer) {
+  ScopedServerPriority stream_priority(*this);
   uint i = robot_state_buffer_.size();
   while (!context->IsCancelled()) {
     if (i >= robot_state_buffer_.size()) {
@@ -61,6 +79,7 @@ Status PolymetisControllerServerImpl::GetRobotStateStream(
 Status PolymetisControllerServerImpl::GetRobotStateLog(
     ServerContext *context, const LogInterval *interval,
     ServerWriter<RobotState> *writer) {
+  ScopedServerPriority export_priority(*this);
   // Stream until latest if end == -1
   uint end = interval->end();
   if (interval->end() == -1) {
@@ -154,6 +173,7 @@ Status
 PolymetisControllerServerImpl::ControlUpdate(ServerContext *context,
                                              const RobotState *robot_state,
                                              TorqueCommand *torque_command) {
+  const auto timing_entry=mozi::mono_ns();
   // Check if last update is stale
   if (!validRobotContext()) {
     spdlog::warn("Interrupted control update greater than threshold of {} ns. "
@@ -183,7 +203,9 @@ PolymetisControllerServerImpl::ControlUpdate(ServerContext *context,
   // Lock to prevent 1) controller updates while controller is running; 2)
   // external termination during controller selection, which might cause loading
   // of a uninitialized default controller
+  const auto timing_state_ready=mozi::mono_ns();
   custom_controller_context_.controller_mtx.lock();
+  const auto timing_locked=mozi::mono_ns();
 
   // Update episode markers
   if (custom_controller_context_.status == READY) {
@@ -252,6 +274,9 @@ PolymetisControllerServerImpl::ControlUpdate(ServerContext *context,
   }
 
   // Unlock
+  const auto timing_forwarded=mozi::mono_ns();
+  const auto timing_generation=mozi_generation_,timing_revision=mozi_revision_;
+  const auto timing_index=robot_state_buffer_.size();
   custom_controller_context_.controller_mtx.unlock();
   for (int i = 0; i < num_dofs_; i++) {
     torque_command->add_joint_torques(desired_torque[i]);
@@ -276,15 +301,22 @@ PolymetisControllerServerImpl::ControlUpdate(ServerContext *context,
 
   robot_client_context_.last_update_ns = getNanoseconds();
 
+  const auto timing_completed=mozi::mono_ns();
+  // Only slow handlers enter the bounded diagnostic queue; no file I/O here.
+  if(mozi_policy_trace_ && timing_completed-timing_entry>500000ULL) {
+    mozi_policy_trace_->timing(timing_generation,timing_revision,timing_index,
+        uint64_t(robot_state->timestamp().seconds())*1000000000ULL+robot_state->timestamp().nanos(),
+        timing_entry,timing_state_ready,timing_locked,timing_forwarded,timing_completed);
+  }
+
   return Status::OK;
 }
 
 Status PolymetisControllerServerImpl::SetController(
     ServerContext *context, ServerReader<ControllerChunk> *stream,
     LogInterval *interval) {
+  ScopedServerPriority request_priority(*this);
   std::lock_guard<std::mutex> service_lock(service_mtx_);
-
-  int orig_prio = setThreadPriority(RT_LOW_PRIO);
 
   interval->set_start(-1);
   interval->set_end(-1);
@@ -334,15 +366,16 @@ Status PolymetisControllerServerImpl::SetController(
   }
   interval->set_start(custom_controller_context_.episode_begin);
 
-  setThreadPriority(orig_prio);
   return Status::OK;
 }
 
 Status PolymetisControllerServerImpl::UpdateController(
     ServerContext *context, ServerReader<ControllerChunk> *stream,
     LogInterval *interval) {
+  ScopedServerPriority request_priority(*this);
   std::lock_guard<std::mutex> service_lock(service_mtx_);
-  int orig_prio = setThreadPriority(RT_LOW_PRIO);
+  const bool trace_update = bool(mozi_policy_trace_);
+  if (trace_update) mozi_policy_trace_->emit(10,mozi_generation_,mozi_revision_,robot_state_buffer_.size());
 
   interval->set_start(-1);
   interval->set_end(-1);
@@ -358,6 +391,7 @@ Status PolymetisControllerServerImpl::UpdateController(
   }
 
   // Load param container
+  if (trace_update) mozi_policy_trace_->emit(11,mozi_generation_,mozi_revision_,robot_state_buffer_.size());
   if (!custom_controller_context_.custom_controller->param_dict_load(
           updates_model_buffer_.data(), updates_model_buffer_.size())) {
     std::string error_msg = "Failed to load new controller params.";
@@ -366,9 +400,11 @@ Status PolymetisControllerServerImpl::UpdateController(
   }
 
   // Update controller & set intervals
+  if (trace_update) mozi_policy_trace_->emit(12,mozi_generation_,mozi_revision_,robot_state_buffer_.size());
   if (custom_controller_context_.status == RUNNING) {
     try {
       custom_controller_context_.controller_mtx.lock();
+      if (trace_update) mozi_policy_trace_->emit(13,mozi_generation_,mozi_revision_,robot_state_buffer_.size());
       interval->set_start(robot_state_buffer_.size());
       custom_controller_context_.custom_controller->param_dict_update_module();
       ++mozi_revision_;
@@ -391,7 +427,6 @@ Status PolymetisControllerServerImpl::UpdateController(
     return Status(StatusCode::CANCELLED, error_msg);
   }
 
-  setThreadPriority(orig_prio);
   return Status::OK;
 }
 
