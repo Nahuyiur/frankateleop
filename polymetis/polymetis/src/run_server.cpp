@@ -15,6 +15,10 @@ void *RunServer(void *server_address_ptr) {
 
   // Build service
   ServerBuilder builder;
+  // Retain workers created by concurrent control, feedback and parameter RPCs.
+  // gRPC 1.41's default two idle pollers causes create/join churn before the
+  // ControlUpdate handler. This is a resource bound, not a safety threshold.
+  builder.SetSyncServerOption(ServerBuilder::SyncServerOption::MAX_POLLERS, 8);
   builder.AddListeningPort(server_address, grpc::InsecureServerCredentials());
   builder.RegisterService(&service);
   std::unique_ptr<Server> server(builder.BuildAndStart());

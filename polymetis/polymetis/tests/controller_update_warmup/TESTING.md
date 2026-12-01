@@ -89,3 +89,9 @@ Left now reuses right slow-handler phase tracing and RAII low-priority log expor
 ## User-owned diagnostics path
 
 The managed service runs as pnp. The legacy repository logs/fault_windows directories are root-owned 0755 and the old writer silently swallowed permission errors. Policy diagnostics now use XDG_STATE_HOME or HOME/.local/state, preserving an explicit MOZI_FAULT_WINDOW_DIR override. Startup and writer failures emit stderr diagnostics. offline_user_state.py verifies all12 updates persisted with nonzero thread IDs and zero drops in the per-user path. Deployed live startup also created policy.jsonl with zero drops; this is logging acceptance, not motion acceptance.
+
+## Idle gRPC worker retention
+
+A guarded fresh-pose hold recorded a 2.29738ms ControlUpdate RPC but no control handler over0.5ms in that window; parameter application was19us. gRPC1.41 thread_manager.cc creates a replacement before DoWork and joins retired threads; its documented max-poller thrashing applies to the default2idle workers. Source: https://github.com/grpc/grpc/blob/v1.41.1/src/cpp/thread_manager/thread_manager.cc . Set only MAX_POLLERS=8, retaining the default minimum and all control safety guards.
+
+Isolated120-update A/B, two trials: old105/135 distinct sync-worker TIDs, candidate3/4. Ordinary-scheduler RPC latency did not consistently improve (p99 old0.748/1.069ms, candidate0.979/1.107ms), so this proves reduced thread churn, not real-time stability. Hardware acceptance is separate. offline_pollers.py commands only the synthetic loopback server and reads real metadata only.
